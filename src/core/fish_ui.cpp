@@ -16,7 +16,7 @@ struct Job {
     uint16_t pal[16]; // byte-swapped, ready for the panel
     uint16_t inside;  // battery fill color (byte-swapped)
     int16_t fillTo;   // battery: columns left of this are filled
-    uint8_t *dst;     // when set, store the raw indexes here instead of drawing
+    int16_t rows;     // 0 = whole picture, otherwise only this many rows from the top
 };
 
 inline uint16_t swap16(uint16_t c) { return (c >> 8) | (c << 8); }
@@ -39,21 +39,27 @@ void makePalette(Job &j, uint16_t pri, uint16_t sec, uint16_t acc, uint16_t bg) 
     for (int i = 1; i <= 4; i++) j.pal[10 + i] = swap16(mix(bg, acc, i * 64));
 }
 
-int onLine(PNGDRAW *d) {
-    Job *j = static_cast<Job *>(d->pUser);
-    int w = d->iWidth > LOGO_W ? LOGO_W : d->iWidth;
-    if (j->dst) {
-        uint8_t *o = j->dst + d->y * LOGO_W;
-        for (int x = 0; x < w; x++) o[x] = (x & 1) ? d->pPixels[x >> 1] & 15 : d->pPixels[x >> 1] >> 4;
-        return 1;
-    }
+// One row of 4-bit pixels to the screen
+void drawRow(const Job &j, const uint8_t *px, int row, int w) {
+    if (j.rows && row >= j.rows) return;
+    if (w > LOGO_W) w = LOGO_W;
     uint16_t line[LOGO_W];
     for (int x = 0; x < w; x++) {
-        uint8_t p = (x & 1) ? d->pPixels[x >> 1] & 15 : d->pPixels[x >> 1] >> 4;
-        line[x] = (p == 15 && x < j->fillTo) ? j->inside : j->pal[p];
+        uint8_t p = (x & 1) ? px[x >> 1] & 15 : px[x >> 1] >> 4;
+        line[x] = (p == 15 && x < j.fillTo) ? j.inside : j.pal[p];
     }
-    tft.pushImage(j->x, j->y + d->y, w, 1, line);
+    tft.pushImage(j.x, j.y + row, w, 1, line);
+}
+
+int onLine(PNGDRAW *d) {
+    drawRow(*static_cast<Job *>(d->pUser), d->pPixels, d->y, d->iWidth);
     return 1;
+}
+
+// Small sprites are stored unpacked: no decoder and no extra memory needed
+void drawRaw(const uint8_t *px, int w, int h, const Job &j) {
+    tft.drawPixel(0, 0, bruceConfig.bgColor); // Forces back communication with TFT
+    for (int row = 0; row < h; row++) drawRow(j, px + row * w / 2, row, w);
 }
 
 bool decode(const uint8_t *data, size_t len, Job &j) {
@@ -63,7 +69,7 @@ bool decode(const uint8_t *data, size_t len, Job &j) {
     PNG *png = new (mem) PNG();
     bool ok = png->openRAM(const_cast<uint8_t *>(data), len, onLine) == PNG_SUCCESS;
     if (ok) {
-        if (!j.dst) tft.drawPixel(0, 0, bruceConfig.bgColor); // Forces back communication with TFT
+        tft.drawPixel(0, 0, bruceConfig.bgColor); // Forces back communication with TFT
         ok = png->decode(&j, 0) == PNG_SUCCESS;
         png->close();
     }
@@ -72,12 +78,12 @@ bool decode(const uint8_t *data, size_t len, Job &j) {
     return ok;
 }
 
-bool sprite(const uint8_t *data, size_t len, int x, int y, uint16_t bg) {
+Job job(int x, int y, uint16_t bg) {
     Job j = {};
     j.x = x;
     j.y = y;
     makePalette(j, bruceConfig.priColor, bruceConfig.secColor, FISH_ACCENT, bg);
-    return decode(data, len, j);
+    return j;
 }
 
 float shaky(float p, float seed) { return 0.8f * sinf(p * 0.11f + seed) + 0.5f * sinf(p * 0.29f + seed * 2); }
@@ -217,73 +223,20 @@ void fishBoot() {
 #if defined(HAS_SPEAKER)
     size_t pingSize = 0;
     uint8_t *ping = bruceConfig.soundEnabled ? makePing(pingSize) : nullptr;
-#endif
-    uint8_t *art = nullptr;
-    if (logoFits()) art = (uint8_t *)heap_caps_malloc(LOGO_W * LOGO_H, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    Job raw = {};
-    raw.dst = art;
-    if (art && !decode(fish_logo_png, sizeof(fish_logo_png), raw)) {
-        heap_caps_free(art);
-        art = nullptr;
-    }
-#if defined(HAS_SPEAKER)
     if (ping) playAudioBuffer(ping, pingSize);
 #endif
-
-    bool skipped = false;
-    if (art) {
-        // lit[] is the finished logo, dark[] is what fishBootDim() left on the screen
-        Job lit = {}, dark = {};
-        uint16_t bg = bruceConfig.bgColor, sec = bruceConfig.secColor, dim = mix(bg, FISH_ACCENT, 56);
-        makePalette(lit, bruceConfig.priColor, sec, FISH_ACCENT, bg);
-        makePalette(dark, dim, dim, dim, bg);
-        uint16_t glow[2][16][46]; // [ink][color][distance above the line]
-        for (int c = 0; c < 16; c++)
-            for (int d = 0; d < 46; d++) {
-                int k = max(0, 256 - d * 256 / 45);
-                uint16_t base = swap16(lit.pal[c]);
-                glow[1][c][d] = swap16(mix(base, mix(0xFFFF, sec, 40), k * 200 >> 8));
-                glow[0][c][d] = swap16(mix(base, sec, (k * k >> 8) * 100 >> 8));
-            }
-        uint16_t under[16][8]; // purple halo just below the line
-        for (int c = 0; c < 16; c++)
-            for (int d = 0; d < 8; d++) under[c][d] = swap16(mix(swap16(dark.pal[c]), sec, 150 * (8 - d) / 8));
-        uint16_t white = swap16(bruceConfig.priColor);
-
-        uint16_t line[LOGO_W];
-        int16_t wave[LOGO_W];
-        int prev = -8;
-        // Only two frames, so starting up stays quick: line halfway down, then the finished logo
-        constexpr int FRAMES = 2, FRAME_MS = 130;
-        for (int frame = 1; frame <= FRAMES && !skipped; frame++) {
-            bool last = frame == FRAMES;
-            int at = last ? LOGO_H + 50 : LOGO_H * frame / FRAMES;
-            float ph = frame * 2.0f;
-            for (int x = 0; x < LOGO_W; x++)
-                wave[x] = lroundf(1.6f * sinf(x * 0.045f + ph) + 0.9f * sinf(x * 0.13f + ph * 2));
-            for (int y = max(0, prev - 50); y < min(LOGO_H, at + 12); y++) {
-                const uint8_t *src = art + y * LOGO_W;
-                for (int x = 0; x < LOGO_W; x++) {
-                    int d = at + wave[x] - y, c = src[x];
-                    if (d == 0 || d == 1) line[x] = white;
-                    else if (d > 45) line[x] = lit.pal[c];
-                    else if (d > 0) line[x] = glow[c != 0][c][d];
-                    else if (d > -8) line[x] = under[c][-d];
-                    else line[x] = dark.pal[c];
-                }
-                tft.pushImage(0, y, LOGO_W, 1, line);
-            }
-            prev = at;
-            if (check(AnyKeyPress)) skipped = true;
-            if (!last) vTaskDelay(pdMS_TO_TICKS(FRAME_MS)); // also lets the sound task run
-        }
-        heap_caps_free(art);
+    // Two frames on top of the dark logo, so starting up stays quick:
+    // plain line halfway down with the upper half lit, then the finished logo.
+    if (logoFits()) {
+        Job j = job(0, 0, bruceConfig.bgColor);
+        j.rows = LOGO_H / 2;
+        decode(fish_logo_png, sizeof(fish_logo_png), j);
+        tft.fillRect(0, LOGO_H / 2, LOGO_W, 2, bruceConfig.priColor);
+        vTaskDelay(pdMS_TO_TICKS(130));
+        j.rows = 0;
+        decode(fish_logo_png, sizeof(fish_logo_png), j);
     }
-    uint32_t hold = millis();
-    while (!skipped && millis() - hold < 1400) {
-        if (check(AnyKeyPress)) skipped = true;
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
+    vTaskDelay(pdMS_TO_TICKS(1400)); // the ping plays to its end; buttons don't skip this
 #if defined(HAS_SPEAKER)
     if (ping) {
         if (isAudioPlaying()) stopAudioPlayback();
@@ -291,6 +244,8 @@ void fishBoot() {
         if (!isAudioPlaying()) heap_caps_free(ping); // otherwise the sound task still reads it
     }
 #endif
+    // Forget buttons pressed meanwhile, otherwise they would open a menu
+    for (volatile bool *b : {&AnyKeyPress, &SelPress, &EscPress, &PrevPress, &NextPress}) *b = false;
     tft.fillScreen(bruceConfig.bgColor);
 }
 
@@ -302,7 +257,8 @@ bool fishDrawIcon(const char *name) {
         int x = (tftWidth - W) / 2, y = tftHeight - H - 1;
         tft.fillRect(0, y, x, H + 1, bruceConfig.bgColor);
         tft.fillRect(x + W, y, tftWidth - x - W, H + 1, bruceConfig.bgColor);
-        return sprite(i.data, i.len, x, y, bruceConfig.bgColor);
+        Job j = job(x, y, bruceConfig.bgColor);
+        return decode(i.data, i.len, j);
     }
     return false;
 }
@@ -319,10 +275,10 @@ void fishCursor(int x, int y, uint16_t color, uint16_t bg) {
     j.x = x;
     j.y = y;
     makePalette(j, color, color, color, bg);
-    decode(fish_mini_png, sizeof(fish_mini_png), j);
+    drawRaw(fish_mini_raw, 24, 14, j);
 }
 
-void fishBadge(int x, int y, uint16_t bg) { sprite(fish_cursor_png, sizeof(fish_cursor_png), x, y, bg); }
+void fishBadge(int x, int y, uint16_t bg) { drawRaw(fish_cursor_raw, 34, 20, job(x, y, bg)); }
 
 void fishDrawSubmenu(int index, std::vector<Option> &options, const char *title) {
     const uint16_t bg = bruceConfig.bgColor, pri = bruceConfig.priColor, sec = bruceConfig.secColor;
@@ -390,7 +346,7 @@ void fishBattery(int bat, bool charging) {
     makePalette(j, edge, edge, edge, bg);
     j.inside = swap16(low ? TFT_RED : bruceConfig.secColor);
     j.fillTo = 2 + (W - 4) * constrain(bat, 0, 100) / 100;
-    decode(fish_battery_png, sizeof(fish_battery_png), j);
+    drawRaw(fish_battery_raw, W, H, j);
 
     // Percentage, then a 12 px column in front of the mouth for the bubbles
     const int textRight = batteryX - 13, textW = 4 * LW * FP;
@@ -420,7 +376,7 @@ void fishSwim(int x, int y, int lane, int laneW) {
     x = constrain(x, lane, lane + laneW - 34);
     if (lastX > -100) tft.fillRect(lastX, y, 34, 20, bruceConfig.bgColor);
     lastX = x;
-    if ((x / 6) & 1) sprite(fish_swim_png, sizeof(fish_swim_png), x, y, bruceConfig.bgColor);
+    if ((x / 6) & 1) drawRaw(fish_swim_raw, 34, 20, job(x, y, bruceConfig.bgColor));
     else fishBadge(x, y, bruceConfig.bgColor);
 }
 
