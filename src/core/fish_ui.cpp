@@ -3,10 +3,13 @@
 #include "core/display.h"
 #include "core/led_control.h"
 #include "core/mykeyboard.h"
+#include "core/settings.h"
 #include "fish_assets.h"
 #include "modules/others/audio.h"
 #include <PNGdec.h>
 #include <esp_heap_caps.h>
+
+bool fishScreenHeld = true;
 
 namespace {
 constexpr uint16_t FISH_ACCENT = 0x7D9F; // light blue
@@ -230,13 +233,11 @@ void fishBegin() {
     bruceConfig.saveFile();
 }
 
-void fishBootDim() {
-    tft.fillScreen(bruceConfig.bgColor);
-    if (tft.width() < LOGO_W || tft.height() < LOGO_H) return;
-    Job j = {};
-    uint16_t dim = mix(bruceConfig.bgColor, FISH_ACCENT, 56);
-    makePalette(j, dim, dim, dim, bruceConfig.bgColor);
-    decode(fish_logo_png, sizeof(fish_logo_png), j);
+void fishScreenOn(bool clear) {
+    if (!fishScreenHeld) return;
+    if (clear) tft.fillScreen(bruceConfig.bgColor);
+    fishScreenHeld = false;
+    setBrightness(bruceConfig.bright, false);
 }
 
 void fishBoot() {
@@ -250,17 +251,22 @@ void fishBoot() {
     if (bruceConfig.ledColor == 0 && bruceConfig.ledEffect == LED_EFFECT_SOLID) light = nullptr; // LEDs are off
     if (light) ledEffects(false); // the ring belongs to the ping now
 #endif
+    // Two frames, so starting up stays quick: the line halfway down with the upper half of
+    // the logo above it, then the finished logo. The first one is drawn in the dark, so
+    // light, line and ping all start together.
+    tft.fillScreen(bruceConfig.bgColor);
+    Job j = job(0, 0, bruceConfig.bgColor);
+    j.rows = LOGO_H / 2;
+    if (logoFits()) {
+        decode(fish_logo_png, sizeof(fish_logo_png), j);
+        tft.fillRect(0, LOGO_H / 2, LOGO_W, 2, bruceConfig.priColor);
+    }
 #if defined(HAS_SPEAKER)
     if (ping) playAudioBuffer(ping, pingSize);
 #endif
+    fishScreenOn(false);
     const uint32_t start = millis();
-    // Two frames on top of the dark logo, so starting up stays quick:
-    // plain line halfway down with the upper half lit, then the finished logo.
     if (logoFits()) {
-        Job j = job(0, 0, bruceConfig.bgColor);
-        j.rows = LOGO_H / 2;
-        decode(fish_logo_png, sizeof(fish_logo_png), j);
-        tft.fillRect(0, LOGO_H / 2, LOGO_W, 2, bruceConfig.priColor);
         waitWithPing(start, 150, light, pingSize);
         j.rows = 0;
         decode(fish_logo_png, sizeof(fish_logo_png), j);
@@ -272,9 +278,6 @@ void fishBoot() {
         for (int i = 0; i < 100 && isAudioPlaying(); i++) vTaskDelay(pdMS_TO_TICKS(10));
         if (!isAudioPlaying()) heap_caps_free(ping); // otherwise the sound task still reads it
     }
-#endif
-#if defined(HAS_RGB_LED)
-    if (light) ledSetup(); // back to the user's own color or effect
 #endif
     // Forget buttons pressed meanwhile, otherwise they would open a menu
     for (volatile bool *b : {&AnyKeyPress, &SelPress, &EscPress, &PrevPress, &NextPress}) *b = false;

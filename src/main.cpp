@@ -182,6 +182,10 @@ volatile int tftHeight = TFT_WIDTH;
  *********************************************************************/
 void begin_storage() {
     if (!setupLittleFS()) {
+#ifdef FISH_UI
+        fishScreenOn(); // formatting takes a while, don't look switched off
+        displayInfo("Preparing storage...");
+#endif
         LittleFS.format();
         setupLittleFS();
     }
@@ -492,9 +496,7 @@ void setup() {
 
     tft.init();
     tft.setRotation(bruceConfigPins.rotation);
-#ifdef FISH_UI
-    fishBootDim(); // bruceConfig is not read yet, so this uses the default fish colors
-#else
+#ifndef FISH_UI // the fish UI keeps the screen dark until its boot animation is ready
     tft.fillScreen(TFT_BLACK);
     // bruceConfig is not read yet.. just to show something on screen due to long boot time
     tft.setTextColor(TFT_PURPLE, TFT_BLACK);
@@ -509,9 +511,6 @@ void setup() {
     fishBegin();
 #endif
     begin_tft();
-#ifdef FISH_UI
-    if (!bruceConfig.instantBoot && bruceConfig.themePath == "") fishBootDim();
-#endif
     init_clock();
     init_led();
     RAM_LOG("after-tft-clock-led");
@@ -558,6 +557,9 @@ void setup() {
     _late_setup_gpio();
 #if !defined(USE_DUMMY_TFT)
     bruceConfig.openThemeFile(bruceConfig.themeFS(), bruceConfig.themePath, false);
+#ifdef FISH_UI
+    if (bruceConfig.instantBoot || bruceConfig.theme.boot_img) fishScreenOn();
+#endif
     if (!bruceConfig.instantBoot) {
 #ifdef FISH_UI
         if (!bruceConfig.theme.boot_img) fishBoot();
@@ -568,6 +570,9 @@ void setup() {
             startup_sound();
         }
     }
+#if defined(FISH_UI) && defined(HAS_RGB_LED)
+    ledSetup(); // the LEDs were dark until now, see beginLed()
+#endif
     if (bruceConfig.wifiAtStartup) {
         log_i("Loading Wifi at Startup");
         xTaskCreate(

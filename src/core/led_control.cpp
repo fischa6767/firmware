@@ -336,6 +336,14 @@ void beginLed() {
         rmt_driver_uninstall(rmt_channel_t(FASTLED_ESP32_RMT_CHANNEL_0));
         rmt_driver_install(rmt_channel_t(FASTLED_ESP32_RMT_CHANNEL_0), 0, 0);
     */
+#ifdef FISH_UI
+    static bool starting = true;
+    if (starting) { // stay dark, the boot animation lights the LEDs
+        starting = false;
+        setLedBrightness(bruceConfig.ledBright);
+        return;
+    }
+#endif
     ledSetup();
 
     setLedBrightness(bruceConfig.ledBright);

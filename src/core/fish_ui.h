@@ -7,7 +7,8 @@
 #include <vector>
 
 void fishBegin();                    // after the config is loaded: switch old colors over to the fish ones
-void fishBootDim();                  // dark logo while the device is still starting
+extern bool fishScreenHeld;          // true while starting: the backlight has to stay off
+void fishScreenOn(bool clear = true); // turns the backlight on
 void fishBoot();                     // line comes down, lights the logo up, sonar ping plays with it
 bool fishDrawIcon(const char *name); // main menu icon, false if there is none (or no room for it)
 void fishDrawSubmenu(int index, std::vector<Option> &options, const char *title);

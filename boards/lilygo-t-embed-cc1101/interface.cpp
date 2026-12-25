@@ -1,4 +1,5 @@
 #include "core/bus_HAL.h"
+#include "core/fish_ui.h"
 #include "core/powerSave.h"
 #include <bq27220.h>
 #include <globals.h>
@@ -57,6 +58,10 @@ static DeviceEncoder encoderCfg() {
 ** Description:   initial setup for the device
 ***************************************************************************************/
 void _setup_gpio() {
+#ifdef FISH_UI
+    pinMode(TFT_BL, OUTPUT);
+    digitalWrite(TFT_BL, LOW); // until fishScreenOn()
+#endif
 #ifdef GAUGE_BQ27220
     // lilygo-t-embed-cc1101 env (real discriminator: T_EMBED_1101/T_EMBED are never actually
     // defined by any -D flag in this codebase -- pre-existing dead macros, not touched here --
@@ -196,13 +201,21 @@ void _setup_gpio() {
 void _post_setup_gpio() {
     // Backlight control via PWM (must be after TFT init)
     hal_bright_attach(TFT_BL);
+#ifdef FISH_UI
+    if (fishScreenHeld) return; // attached with duty 0, so the light stays off
+#endif
     hal_bright_set(TFT_BL, 100); // Full brightness initially
 }
 /*********************************************************************
 **  Function: setBrightness
 **  set brightness value
 **********************************************************************/
-void _setBrightness(uint8_t brightval) { hal_bright_set(TFT_BL, brightval); }
+void _setBrightness(uint8_t brightval) {
+#ifdef FISH_UI
+    if (fishScreenHeld) return;
+#endif
+    hal_bright_set(TFT_BL, brightval);
+}
 
 /*********************************************************************
 ** Function: InputHandler

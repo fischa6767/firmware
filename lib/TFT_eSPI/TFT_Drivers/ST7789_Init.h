@@ -122,7 +122,7 @@
   writecommand(ST7789_DISPON);    //Display on
   delay(120);
 
-#ifdef TFT_BL
+#if defined(TFT_BL) && !defined(FISH_UI) // the fish UI turns it on once something is drawn
   // Turn on the back-light LED
   pinMode(TFT_BL, OUTPUT);
   digitalWrite(TFT_BL, HIGH);
@@ -229,7 +229,7 @@
   writecommand(ST7789_DISPON);    //Display on
   delay(120);
 
-#ifdef TFT_BL
+#if defined(TFT_BL) && !defined(FISH_UI) // the fish UI turns it on once something is drawn
   // Turn on the back-light LED
   pinMode(TFT_BL, OUTPUT);
   digitalWrite(TFT_BL, HIGH);
