@@ -253,13 +253,12 @@ void fishBoot() {
         uint16_t line[LOGO_W];
         int16_t wave[LOGO_W];
         int prev = -8;
-        uint32_t start = millis();
-        while (true) {
-            float t = (millis() - start) / 2100.0f;
-            bool last = t >= 1;
-            if (last) t = 1;
-            int at = lroundf(-8 + (LOGO_H + 58) * (0.75f * t + 0.25f * t * sqrtf(t)));
-            float ph = t * 14;
+        // Only two frames, so starting up stays quick: line halfway down, then the finished logo
+        constexpr int FRAMES = 2, FRAME_MS = 130;
+        for (int frame = 1; frame <= FRAMES && !skipped; frame++) {
+            bool last = frame == FRAMES;
+            int at = last ? LOGO_H + 50 : LOGO_H * frame / FRAMES;
+            float ph = frame * 2.0f;
             for (int x = 0; x < LOGO_W; x++)
                 wave[x] = lroundf(1.6f * sinf(x * 0.045f + ph) + 0.9f * sinf(x * 0.13f + ph * 2));
             for (int y = max(0, prev - 50); y < min(LOGO_H, at + 12); y++) {
@@ -275,17 +274,13 @@ void fishBoot() {
                 tft.pushImage(0, y, LOGO_W, 1, line);
             }
             prev = at;
-            if (last) break;
-            if (check(AnyKeyPress)) {
-                skipped = true;
-                break;
-            }
-            vTaskDelay(pdMS_TO_TICKS(5)); // lets the sound task run
+            if (check(AnyKeyPress)) skipped = true;
+            if (!last) vTaskDelay(pdMS_TO_TICKS(FRAME_MS)); // also lets the sound task run
         }
         heap_caps_free(art);
     }
     uint32_t hold = millis();
-    while (!skipped && millis() - hold < 1300) {
+    while (!skipped && millis() - hold < 1400) {
         if (check(AnyKeyPress)) skipped = true;
         vTaskDelay(pdMS_TO_TICKS(10));
     }
