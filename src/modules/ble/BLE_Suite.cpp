@@ -12,6 +12,7 @@
 
 #if !defined(LITE_VERSION)
 #include "BLE_Suite.h"
+#include "core/fish_ui.h"
 #include "HFP_Exploit.h"
 #include "ble_common.h"
 #include "core/display.h"
@@ -4723,6 +4724,9 @@ void runForceHIDInjection(NimBLEAddress target) {
 }
 
 void runJamConnectAttack(NimBLEAddress target) {
+#ifdef FISH_UI
+    fishAttack("Jamming");
+#endif
     MultiConnectionAttack multi;
     multi.jamAndConnect(target);
 }

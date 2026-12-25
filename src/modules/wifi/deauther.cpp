@@ -1,4 +1,5 @@
 #include "deauther.h"
+#include "core/fish_ui.h"
 #include "clients.h"
 #include "core/display.h"
 #include "core/mykeyboard.h"
@@ -357,6 +358,9 @@ void sendDeauthToAP(APInfo &ap, const uint8_t *targetMAC, int &total_frames) {
 }
 
 void stationDeauth(Host host, const uint8_t *apBssidIn) {
+#ifdef FISH_UI
+    fishAttack("Deauthing");
+#endif
     WiFiState savedState = saveWiFiState();
     bool wasConnected = savedState.was_connected;
     displayTextLine("Preparing..");
@@ -701,6 +705,9 @@ void stationDeauth(Host host, const uint8_t *apBssidIn) {
 }
 
 void runDeauthAll(uint8_t *targetMAC, int channel) {
+#ifdef FISH_UI
+    fishAttack("Deauthing");
+#endif
     WiFiState savedState = saveWiFiState();
     int band = getWiFiBand(channel);
     cacheSameSSIDAPs();

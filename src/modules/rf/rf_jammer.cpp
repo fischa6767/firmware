@@ -1,4 +1,5 @@
 #include "rf_jammer.h"
+#include "core/fish_ui.h"
 #include "core/display.h"
 #include "core/mykeyboard.h"
 #include "rf_utils.h"
@@ -116,6 +117,9 @@ void RFJammer::setup() {
 }
 
 void RFJammer::display_banner() {
+    #ifdef FISH_UI
+    fishAttack("Jamming");
+#endif
     drawMainBorderWithTitle("RF JAMMER");
 
     int y = BORDER_PAD_Y + FM * LH + 4;

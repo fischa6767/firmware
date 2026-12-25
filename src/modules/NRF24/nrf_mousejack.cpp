@@ -11,6 +11,7 @@
  */
 #if !defined(LITE_VERSION)
 #include "nrf_mousejack.h"
+#include "core/fish_ui.h"
 #include "core/display.h"
 #include "core/mykeyboard.h"
 #include "core/sd_functions.h"
@@ -748,6 +749,9 @@ static void mj_attackString(int targetIndex) {
     String text = keyboard("", 200, "Inject text:");
     if (text.length() == 0 || text == "\x1B") return;
 
+    #ifdef FISH_UI
+    fishAttack("Injecting");
+#endif
     drawMainBorderWithTitle("INJECTING");
     tft.setTextSize(FP);
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);

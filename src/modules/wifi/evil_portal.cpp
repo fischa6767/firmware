@@ -1,4 +1,5 @@
 #include "evil_portal.h"
+#include "core/fish_ui.h"
 #include "core/config.h"
 #include "core/display.h"
 #include "core/mykeyboard.h"
@@ -123,6 +124,9 @@ bool EvilPortal::setup() {
 }
 
 void EvilPortal::beginAP() {
+#ifdef FISH_UI
+    fishAttack("Evil portal");
+#endif
     if (!_backgroundMode) {
         drawMainBorderWithTitle("EVIL PORTAL");
         displayTextLine("Starting...");

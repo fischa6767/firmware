@@ -4,6 +4,7 @@
 // https://github.com/justcallmekoko/ESP32Marauder/wiki/arduino-ide-setup But change the file in:
 // C:\Users\<YOur User>\AppData\Local\Arduino15\packages\m5stack\hardware\esp32\2.0.9
 #include "wifi_atks.h"
+#include "core/fish_ui.h"
 #include "core/display.h"
 #include "core/main_menu.h"
 #include "core/mykeyboard.h"
@@ -334,6 +335,9 @@ void wifi_atk_menu() {
 }
 
 void deauthFloodAttack() {
+#ifdef FISH_UI
+    fishAttack("Deauth flood");
+#endif
     cleanlyStopWebUiForWiFiFeature();
     resetGlobalState();
     if (!wifi_atk_setWifi()) return;

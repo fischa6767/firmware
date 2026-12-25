@@ -1,4 +1,5 @@
 #include "nrf_jammer.h"
+#include "core/fish_ui.h"
 #include "core/display.h"
 #include "core/mykeyboard.h"
 #include "nrf_common.h"
@@ -16,6 +17,9 @@ static void shuffleChannels(uint8_t *arr, size_t count) {
 }
 
 void nrf_jammer() {
+#ifdef FISH_UI
+    fishAttack("Jamming");
+#endif
     int OnX = 0;
     uint8_t hopping_mode = 0; // 0: sequential, 1: random
     NRF24_MODE mode = nrf_setMode();
