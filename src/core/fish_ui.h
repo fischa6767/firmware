@@ -23,6 +23,6 @@ void fishBusy(const String &text); // for waits of unknown length
 
 void fishInstallAssets();            // writes the attack fish to storage at boot
 bool fishIsAttackText(const String &text); // true for "Spamming..", "Deauthing.." and the like
-void fishAttack(const String &text); // plays the scheming "67" fish
+void fishAttack(const String &text, int ms = 1600); // plays the scheming "67" fish
 #endif
 #endif

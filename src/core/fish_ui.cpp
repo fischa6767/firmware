@@ -487,7 +487,7 @@ bool fishIsAttackText(const String &text) {
     return false;
 }
 
-void fishAttack(const String &text) {
+void fishAttack(const String &text, int ms) {
     // Looped attacks call their banner every pass; only replay the clip now and then, so the
     // attack is not paused for over a second on every iteration.
     static String last;
@@ -499,7 +499,7 @@ void fishAttack(const String &text) {
 #if !defined(LITE_VERSION)
     if (LittleFS.exists(FISH_ATTACK_PATH)) {
         tft.fillScreen(bruceConfig.bgColor);
-        showGif(&LittleFS, FISH_ATTACK_PATH, 0, 0, true, 1600, true); // ~4 loops, then the grin stays
+        showGif(&LittleFS, FISH_ATTACK_PATH, 0, 0, true, ms, true); // loops, then the grin stays
         return;
     }
 #endif

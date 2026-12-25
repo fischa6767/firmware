@@ -209,8 +209,8 @@ void displayRedStripe(const String &text, uint16_t fgcolor, uint16_t bgcolor) {
         fishAttack(text);
         return;
     }
-    if (text.endsWith("..")) { // "Scanning..", "Connecting...": something is loading
-        fishBusy(text);
+    if (text.endsWith("..")) { // "Scanning..", "Connecting..": any running tool
+        fishAttack(text, 900);
         return;
     }
 #endif
