@@ -205,6 +205,10 @@ void displayRedStripe(const String &text, uint16_t fgcolor, uint16_t bgcolor) {
     // if (server || isSleeping || isScreenOff) return; // webui is running
 
 #ifdef FISH_UI
+    if (fishIsAttackText(text)) { // "Spamming..", "Deauthing..": the scheming fish
+        fishAttack(text);
+        return;
+    }
     if (text.endsWith("..")) { // "Scanning..", "Connecting...": something is loading
         fishBusy(text);
         return;

@@ -508,6 +508,7 @@ void setup() {
     begin_storage();
     RAM_LOG("after-storage"); // bruceConfig/bruceConfigPins loaded from FS
 #ifdef FISH_UI
+    fishInstallAssets();
     fishBegin();
 #endif
     begin_tft();

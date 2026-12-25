@@ -5,6 +5,8 @@
 #include "core/mykeyboard.h"
 #include "core/settings.h"
 #include "fish_assets.h"
+#include "fish_attack67.h"
+#include <LittleFS.h>
 #include "modules/others/audio.h"
 #include <PNGdec.h>
 #include <esp_heap_caps.h>
@@ -456,6 +458,52 @@ void fishProgress(int progress, int total, const String &text) {
         swimStart(text);
     }
     swimTo((int64_t)progress * 1000 / total);
+}
+
+#define FISH_ATTACK_PATH "/fish/attack67.gif"
+
+// Write the user's attack fish to LittleFS once, or again if the firmware carries a new one.
+void fishInstallAssets() {
+    File f = LittleFS.open(FISH_ATTACK_PATH, FILE_READ);
+    size_t have = f ? f.size() : 0;
+    if (f) f.close();
+    if (have == sizeof(fish67_gif)) return;
+    if (!LittleFS.exists("/fish")) LittleFS.mkdir("/fish");
+    f = LittleFS.open(FISH_ATTACK_PATH, FILE_WRITE, true);
+    if (f) {
+        f.write(fish67_gif, sizeof(fish67_gif));
+        f.close();
+    }
+}
+
+bool fishIsAttackText(const String &text) {
+    String t = text;
+    t.toLowerCase();
+    static const char *verbs[] = {"spam",   "deauth",  "jam",    "transmit", "sending", "send ",
+                                  "flood",  "attack",  "inject", "beacon",   "karma",   "pwn",
+                                  "replay", "brute",   "nuke",   "disassoc", "evil"};
+    for (auto v : verbs)
+        if (t.indexOf(v) >= 0) return true;
+    return false;
+}
+
+void fishAttack(const String &text) {
+    // Looped attacks call their banner every pass; only replay the clip now and then, so the
+    // attack is not paused for over a second on every iteration.
+    static String last;
+    static uint32_t lastTs = 0;
+    uint32_t now = millis();
+    if (text == last && now - lastTs < 5000) return;
+    last = text;
+    lastTs = now;
+#if !defined(LITE_VERSION)
+    if (LittleFS.exists(FISH_ATTACK_PATH)) {
+        tft.fillScreen(bruceConfig.bgColor);
+        showGif(&LittleFS, FISH_ATTACK_PATH, 0, 0, true, 1600, true); // ~4 loops, then the grin stays
+        return;
+    }
+#endif
+    fishBusy(text); // fallback if the file is missing (never re-enters displayRedStripe)
 }
 
 void fishBusy(const String &text) {
