@@ -253,8 +253,10 @@ void fishBoot() {
 #endif
     const uint8_t *light = ping;
 #if defined(HAS_RGB_LED)
-    if (bruceConfig.ledColor == 0 && bruceConfig.ledEffect == LED_EFFECT_SOLID) light = nullptr; // LEDs are off
-    if (light) ledEffects(false); // the ring belongs to the ping now
+    if (light) { // the ring belongs to the melody now, even if it is off or dimmed in the settings
+        ledEffects(false);
+        setLedBrightness(70);
+    }
 #endif
     // Two frames, so starting up stays quick: the line halfway down with the upper half of
     // the logo above it, then the finished logo. The first one is drawn in the dark, so
@@ -283,6 +285,9 @@ void fishBoot() {
         for (int i = 0; i < 100 && isAudioPlaying(); i++) vTaskDelay(pdMS_TO_TICKS(10));
         if (!isAudioPlaying()) heap_caps_free(ping); // otherwise the sound task still reads it
     }
+#endif
+#if defined(HAS_RGB_LED)
+    if (light) setLedBrightness(bruceConfig.ledBright); // setup() brings the color back afterwards
 #endif
     // Forget buttons pressed meanwhile, otherwise they would open a menu
     for (volatile bool *b : {&AnyKeyPress, &SelPress, &EscPress, &PrevPress, &NextPress}) *b = false;
