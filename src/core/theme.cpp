@@ -70,7 +70,8 @@ bool BruceTheme::openThemeFile(FS *fs, String filepath, bool overwriteConfigSett
 #endif
     for (auto &entry : entries) {
 #ifdef FISH_UI
-        if (overwriteConfigSettings) fishLoading("Loading theme", fishStep++, sizeof(entries) / sizeof(entries[0]));
+        if (overwriteConfigSettings)
+            fishProgress(fishStep++, sizeof(entries) / sizeof(entries[0]), "Loading theme");
 #endif
         if (!_th[entry.key].isNull()) {
             String path = baseThemePath + _th[entry.key].as<String>();

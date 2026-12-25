@@ -16,7 +16,8 @@ void fishCursor(int x, int y, uint16_t color, uint16_t bg);              // 24x1
 void fishBadge(int x, int y, uint16_t bg);                               // 34x20 fish with alpha
 void fishBattery(int bat, bool charging);
 void fishTick();                               // call often from the main menu: battery bubbles
-void fishSwim(int x, int y, int lane, int laneW); // fish swimming on top of a progress bar
-void fishLoading(const char *text, int step, int total);
+// Loading screens: the fish swims along a line
+void fishProgress(int progress, int total, const String &text);
+void fishBusy(const String &text); // for waits of unknown length
 #endif
 #endif

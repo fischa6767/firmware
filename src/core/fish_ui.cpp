@@ -370,27 +370,54 @@ void fishTick() {
     }
 }
 
-void fishSwim(int x, int y, int lane, int laneW) {
-    static int lastX = -100;
-    if (abs(x - lastX) < 3) return;
-    x = constrain(x, lane, lane + laneW - 34);
-    if (lastX > -100) tft.fillRect(lastX, y, 34, 20, bruceConfig.bgColor);
-    lastX = x;
-    if ((x / 6) & 1) drawRaw(fish_swim_raw, 34, 20, job(x, y, bruceConfig.bgColor));
-    else fishBadge(x, y, bruceConfig.bgColor);
+// ---- Loading screens: a fish swimming along a line ----
+namespace {
+int swimX = -100; // where the fish was drawn last, -100 = nowhere
+
+// permille: how far along the line the fish is. The line behind it turns purple.
+void swimTo(int permille) {
+    const int lane = 30, laneW = tftWidth - 60, y = tftHeight / 2 + 6;
+    int done = laneW * constrain(permille, 0, 1000) / 1000;
+    int x = lane + constrain(done - 17, 0, laneW - 34);
+    if (swimX >= 0 && abs(x - swimX) < 3 && permille < 1000) return;
+    if (swimX >= 0) tft.fillRect(swimX, y, 34, 20, bruceConfig.bgColor);
+    swimX = x;
+    if (done > 0) shakyLine(lane, y + 26, done, false, bruceConfig.secColor, bruceConfig.bgColor);
+    bool wag = (x / 6) & 1;
+    drawRaw(wag ? fish_swim_raw : fish_cursor_raw, 34, 20, job(x, y, bruceConfig.bgColor));
 }
 
-void fishLoading(const char *text, int step, int total) {
-    const int lane = 30, laneW = tftWidth - 60, y = tftHeight / 2;
-    if (step <= 0) {
-        tft.fillScreen(bruceConfig.bgColor);
-        tft.setTextSize(FM);
-        tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-        tft.drawCentreString(text, tftWidth / 2, y - 48, 1);
-        shakyLine(lane, y + 16, laneW, false, mix(bruceConfig.bgColor, FISH_ACCENT, 90), bruceConfig.bgColor);
+void swimStart(const String &text) {
+    const int mid = tftHeight / 2;
+    int size = (int)text.length() * FM * LW <= tftWidth - 20 ? FM : FP;
+    tft.fillRect(6, mid - 44, tftWidth - 12, 84, bruceConfig.bgColor);
+    tft.setTextSize(size);
+    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+    tft.drawCentreString(text.substring(0, (tftWidth - 20) / (size * LW)), tftWidth / 2, mid - 28, 1);
+    shakyLine(30, mid + 32, tftWidth - 60, false, mix(bruceConfig.bgColor, FISH_ACCENT, 90), bruceConfig.bgColor);
+    swimX = -100;
+}
+} // namespace
+
+void fishProgress(int progress, int total, const String &text) {
+    static int lastProgress = -1, lastTotal = -1;
+    if (total < 1) total = 1;
+    if (progress == lastProgress && total == lastTotal && progress != 0) return;
+    bool start = progress <= 0 || progress < lastProgress || total != lastTotal || lastProgress >= lastTotal;
+    lastProgress = progress;
+    lastTotal = total;
+    if (start) {
+        tft.fillRect(6, STATUS_BAR_HEIGHT - 3, tftWidth - 12, tftHeight - STATUS_BAR_HEIGHT - 5, bruceConfig.bgColor);
+        swimStart(text);
     }
-    int done = laneW * constrain(step, 0, total) / max(total, 1);
-    if (done > 0) shakyLine(lane, y + 16, done, false, bruceConfig.secColor, bruceConfig.bgColor);
-    fishSwim(lane + done - 17, y - 10, lane, laneW);
+    swimTo((int64_t)progress * 1000 / total);
+}
+
+void fishBusy(const String &text) {
+    // Nothing reports how far this is, so every new message moves the fish on a bit
+    static int place = 0;
+    place = place >= 900 ? 150 : place + 150;
+    swimStart(text);
+    swimTo(place);
 }
 #endif

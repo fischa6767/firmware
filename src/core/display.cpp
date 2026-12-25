@@ -204,6 +204,13 @@ void displayRedStripe(const String &text, uint16_t fgcolor, uint16_t bgcolor) {
     // detect if not running in interactive mode -> show nothing onscreen and return immediately
     // if (server || isSleeping || isScreenOff) return; // webui is running
 
+#ifdef FISH_UI
+    if (text.endsWith("..")) { // "Scanning..", "Connecting...": something is loading
+        fishBusy(text);
+        return;
+    }
+#endif
+
     int size;
     if (fgcolor == bgcolor && fgcolor == TFT_WHITE) fgcolor = TFT_BLACK;
 
@@ -934,6 +941,9 @@ int loopOptions(
 ** Dependencia: prog_handler =>>    0 - Flash, 1 - LittleFS
 ***************************************************************************************/
 void progressHandler(int progress, size_t total, const String &message) {
+#ifdef FISH_UI
+    fishProgress(progress, total, message);
+#else
     int barHeight = LH * FP + 5;
     int barY = tftHeight - barHeight - BORDER_PAD_Y;
     int barWidth = map(progress, 0, total, 0, tftWidth - 4 * BORDER_PAD_X);
@@ -948,16 +958,8 @@ void progressHandler(int progress, size_t total, const String &message) {
         tft.drawRect(
             2 * BORDER_PAD_X, barY - 2, tftWidth - 4 * BORDER_PAD_X, barHeight + 4, bruceConfig.priColor
         );
-#ifdef FISH_UI
-        displayRedStripe(message, bruceConfig.bgColor, bruceConfig.secColor);
-#else
         displayRedStripe(message, TFT_WHITE, bruceConfig.priColor);
-#endif
     }
-#ifdef FISH_UI
-    tft.fillRect(2 * BORDER_PAD_X, barY, barWidth, barHeight, bruceConfig.secColor);
-    fishSwim(2 * BORDER_PAD_X + barWidth - 17, barY - 24, 2 * BORDER_PAD_X, tftWidth - 4 * BORDER_PAD_X);
-#else
     tft.fillRect(2 * BORDER_PAD_X, barY, barWidth, barHeight, bruceConfig.priColor);
 #endif
 }
