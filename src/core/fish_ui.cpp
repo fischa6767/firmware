@@ -1,6 +1,7 @@
 #ifdef FISH_UI
 #include "fish_ui.h"
 #include "core/display.h"
+#include "core/led_control.h"
 #include "core/mykeyboard.h"
 #include "fish_assets.h"
 #include "modules/others/audio.h"
@@ -163,6 +164,25 @@ uint8_t *makePing(size_t &bytes) {
 }
 #endif
 
+// Waits until `until` ms after `start`. Meanwhile the LED ring follows the loudness of the ping:
+// it flashes with the ping and with each echo. wav may be null, then this is only a delay.
+void waitWithPing(uint32_t start, uint32_t until, const uint8_t *wav, size_t bytes) {
+#if defined(HAS_RGB_LED) && defined(HAS_SPEAKER)
+    const int16_t *s = wav ? (const int16_t *)(wav + 44) : nullptr;
+    const int count = wav ? (bytes - 44) / 2 : 0;
+    while (s && millis() - start < until) {
+        int at = (millis() - start) * 22050 / 1000, peak = 0;
+        for (int i = at; i < at + 882 && i < count; i++) peak = max(peak, abs((int)s[i])); // next 40 ms
+        int level = min(255, peak * 255 / 20000);
+        level = level * level / 255; // eyes notice dim light more, so square it
+        setLedColor(CRGB(level * 100 / 255, level * 20 / 255, level));
+        vTaskDelay(pdMS_TO_TICKS(40));
+    }
+#endif
+    uint32_t passed = millis() - start;
+    if (passed < until) vTaskDelay(pdMS_TO_TICKS(until - passed));
+}
+
 struct Icon {
     const char *name;
     const uint8_t *data;
@@ -220,11 +240,20 @@ void fishBootDim() {
 }
 
 void fishBoot() {
-#if defined(HAS_SPEAKER)
     size_t pingSize = 0;
-    uint8_t *ping = bruceConfig.soundEnabled ? makePing(pingSize) : nullptr;
+    uint8_t *ping = nullptr;
+#if defined(HAS_SPEAKER)
+    if (bruceConfig.soundEnabled) ping = makePing(pingSize);
+#endif
+    const uint8_t *light = ping;
+#if defined(HAS_RGB_LED)
+    if (bruceConfig.ledColor == 0 && bruceConfig.ledEffect == LED_EFFECT_SOLID) light = nullptr; // LEDs are off
+    if (light) ledEffects(false); // the ring belongs to the ping now
+#endif
+#if defined(HAS_SPEAKER)
     if (ping) playAudioBuffer(ping, pingSize);
 #endif
+    const uint32_t start = millis();
     // Two frames on top of the dark logo, so starting up stays quick:
     // plain line halfway down with the upper half lit, then the finished logo.
     if (logoFits()) {
@@ -232,17 +261,20 @@ void fishBoot() {
         j.rows = LOGO_H / 2;
         decode(fish_logo_png, sizeof(fish_logo_png), j);
         tft.fillRect(0, LOGO_H / 2, LOGO_W, 2, bruceConfig.priColor);
-        vTaskDelay(pdMS_TO_TICKS(130));
+        waitWithPing(start, 150, light, pingSize);
         j.rows = 0;
         decode(fish_logo_png, sizeof(fish_logo_png), j);
     }
-    vTaskDelay(pdMS_TO_TICKS(1400)); // the ping plays to its end; buttons don't skip this
+    waitWithPing(start, 1550, light, pingSize); // the ping plays to its end; buttons don't skip this
 #if defined(HAS_SPEAKER)
     if (ping) {
         if (isAudioPlaying()) stopAudioPlayback();
         for (int i = 0; i < 100 && isAudioPlaying(); i++) vTaskDelay(pdMS_TO_TICKS(10));
         if (!isAudioPlaying()) heap_caps_free(ping); // otherwise the sound task still reads it
     }
+#endif
+#if defined(HAS_RGB_LED)
+    if (light) ledSetup(); // back to the user's own color or effect
 #endif
     // Forget buttons pressed meanwhile, otherwise they would open a menu
     for (volatile bool *b : {&AnyKeyPress, &SelPress, &EscPress, &PrevPress, &NextPress}) *b = false;
