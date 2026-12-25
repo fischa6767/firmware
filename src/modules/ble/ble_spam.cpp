@@ -29,6 +29,7 @@
  */
 
 #include "ble_spam.h"
+#include "core/fish_ui.h"
 #include "ble_p4_compat.h"
 #include "core/display.h"
 #include "core/mykeyboard.h"
@@ -1979,6 +1980,9 @@ static void bleSpamRunScreen(const BleSpamSelection &selection, BleSpamConfig &c
         if (!bleSpamInitAdvertiser(runState, config, haveMac ? initialMac : nullptr, true)) {
             return; // init failed (low RAM): back to menu, no crash
         }
+#ifdef FISH_UI
+        fishAttack("Spamming"); // the scheming 67 fish before the live stats screen
+#endif
 
         BleSpamEditState editState;
         editState.editing = false;
