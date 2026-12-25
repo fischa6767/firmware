@@ -119,7 +119,7 @@ void shakyLine(int x, int y, int len, bool vertical, uint16_t color, uint16_t bg
     }
 }
 
-// Sonar ping, made at boot so it needs no space in flash
+// Boot melody, made at boot so it needs no space in flash
 #if defined(HAS_SPEAKER)
 uint8_t *makePing(size_t &bytes) {
     constexpr int RATE = 22050;
@@ -144,21 +144,26 @@ uint8_t *makePing(size_t &bytes) {
     put(40, N * 2, 4);
 
     int16_t *s = (int16_t *)(wav + 44);
-    float phase = 0, env = 17000, decay = expf(-5.2f / RATE);
-    for (int i = 0; i < N; i++) {
-        float t = (float)i / RATE;
-        phase += 2 * PI * 640.0f * (1 - 0.035f * min(t / 0.6f, 1.0f)) / RATE;
-        if (phase > 4 * PI) phase -= 4 * PI;
-        float a = sinf(phase) + 0.35f * sinf(phase / 2) + 0.22f * sinf(2 * phase);
-        s[i] = a * env * min(t / 0.006f, 1.0f);
-        env *= decay;
+    memset(s, 0, N * 2);
+    // The ping, then two softer notes answer: start in ms, Hz, loudness, how fast it fades
+    const float notes[][4] = {{0, 640, 17000, 6}, {450, 960, 11900, 8}, {600, 1280, 12750, 5}};
+    for (const auto &n : notes) {
+        float phase = 0, env = n[2], decay = expf(-n[3] / RATE);
+        for (int i = n[0] * RATE / 1000, k = 0; i < N; i++, k++) {
+            float t = (float)k / RATE;
+            phase += 2 * PI * n[1] * (1 - 0.02f * min(t / 0.6f, 1.0f)) / RATE;
+            if (phase > 4 * PI) phase -= 4 * PI;
+            float a = sinf(phase) + 0.35f * sinf(phase / 2) + 0.22f * sinf(2 * phase);
+            s[i] = constrain((int)(s[i] + a * env * min(t / 0.006f, 1.0f)), -32000, 32000);
+            env *= decay;
+        }
     }
     // Echoes: walk backwards so every tap still reads the dry signal
-    const int tap[] = {684, 1257, 2051, 9261, 18522};
-    const float gain[] = {0.28f, 0.24f, 0.2f, 0.34f, 0.13f};
+    const int tap[] = {684, 1257, 2051, 9261};
+    const float gain[] = {0.28f, 0.24f, 0.2f, 0.3f};
     for (int i = N - 1; i >= 0; i--) {
         float v = s[i];
-        for (int k = 0; k < 5; k++)
+        for (int k = 0; k < 4; k++)
             if (i >= tap[k]) v += gain[k] * s[i - tap[k]];
         if (i > N - RATE / 4) v *= (float)(N - i) / (RATE / 4);
         s[i] = constrain((int)v, -32000, 32000);
@@ -168,7 +173,7 @@ uint8_t *makePing(size_t &bytes) {
 #endif
 
 // Waits until `until` ms after `start`. Meanwhile the LED ring follows the loudness of the ping:
-// it flashes with the ping and with each echo. wav may be null, then this is only a delay.
+// it flashes with every note. wav may be null, then this is only a delay.
 void waitWithPing(uint32_t start, uint32_t until, const uint8_t *wav, size_t bytes) {
 #if defined(HAS_RGB_LED) && defined(HAS_SPEAKER)
     const int16_t *s = wav ? (const int16_t *)(wav + 44) : nullptr;
