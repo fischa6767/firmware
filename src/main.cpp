@@ -1,3 +1,4 @@
+#include "core/fish_ui.h"
 #include "core/main_menu.h"
 #include <globals.h>
 
@@ -491,16 +492,26 @@ void setup() {
 
     tft.init();
     tft.setRotation(bruceConfigPins.rotation);
+#ifdef FISH_UI
+    fishBootDim(); // bruceConfig is not read yet, so this uses the default fish colors
+#else
     tft.fillScreen(TFT_BLACK);
     // bruceConfig is not read yet.. just to show something on screen due to long boot time
     tft.setTextColor(TFT_PURPLE, TFT_BLACK);
     tft.drawCentreString("Booting", tft.width() / 2, tft.height() / 2, 1);
+#endif
     RAM_LOG("first-display-elem"); // first element drawn on screen
 
     _pre_storage_gpio();
     begin_storage();
     RAM_LOG("after-storage"); // bruceConfig/bruceConfigPins loaded from FS
+#ifdef FISH_UI
+    fishBegin();
+#endif
     begin_tft();
+#ifdef FISH_UI
+    if (!bruceConfig.instantBoot && bruceConfig.themePath == "") fishBootDim();
+#endif
     init_clock();
     init_led();
     RAM_LOG("after-tft-clock-led");
@@ -548,8 +559,14 @@ void setup() {
 #if !defined(USE_DUMMY_TFT)
     bruceConfig.openThemeFile(bruceConfig.themeFS(), bruceConfig.themePath, false);
     if (!bruceConfig.instantBoot) {
-        boot_screen_anim();
-        startup_sound();
+#ifdef FISH_UI
+        if (!bruceConfig.theme.boot_img) fishBoot();
+        else
+#endif
+        {
+            boot_screen_anim();
+            startup_sound();
+        }
     }
     if (bruceConfig.wifiAtStartup) {
         log_i("Loading Wifi at Startup");

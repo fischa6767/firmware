@@ -1,0 +1,445 @@
+#ifdef FISH_UI
+#include "fish_ui.h"
+#include "core/display.h"
+#include "core/mykeyboard.h"
+#include "fish_assets.h"
+#include "modules/others/audio.h"
+#include <PNGdec.h>
+#include <esp_heap_caps.h>
+
+namespace {
+constexpr uint16_t FISH_ACCENT = 0x7D9F; // light blue
+constexpr int LOGO_W = 320, LOGO_H = 170;
+
+struct Job {
+    int16_t x, y;
+    uint16_t pal[16]; // byte-swapped, ready for the panel
+    uint16_t inside;  // battery fill color (byte-swapped)
+    int16_t fillTo;   // battery: columns left of this are filled
+    uint8_t *dst;     // when set, store the raw indexes here instead of drawing
+};
+
+inline uint16_t swap16(uint16_t c) { return (c >> 8) | (c << 8); }
+
+// k = 0 gives a, k = 256 gives b
+uint16_t mix(uint16_t a, uint16_t b, int k) {
+    int r = (a >> 11) + ((((b >> 11) - (a >> 11)) * k) >> 8);
+    int g = ((a >> 5) & 63) + (((((b >> 5) & 63) - ((a >> 5) & 63)) * k) >> 8);
+    int l = (a & 31) + ((((b & 31) - (a & 31)) * k) >> 8);
+    return (r << 11) | (g << 5) | l;
+}
+
+// Palette index: 0 background, 1-5 primary, 6-10 secondary, 11-14 accent, 15 inside of the battery
+void makePalette(Job &j, uint16_t pri, uint16_t sec, uint16_t acc, uint16_t bg) {
+    j.pal[0] = j.pal[15] = swap16(bg);
+    for (int i = 1; i <= 5; i++) {
+        j.pal[i] = swap16(mix(bg, pri, i * 256 / 5));
+        j.pal[5 + i] = swap16(mix(bg, sec, i * 256 / 5));
+    }
+    for (int i = 1; i <= 4; i++) j.pal[10 + i] = swap16(mix(bg, acc, i * 64));
+}
+
+int onLine(PNGDRAW *d) {
+    Job *j = static_cast<Job *>(d->pUser);
+    int w = d->iWidth > LOGO_W ? LOGO_W : d->iWidth;
+    if (j->dst) {
+        uint8_t *o = j->dst + d->y * LOGO_W;
+        for (int x = 0; x < w; x++) o[x] = (x & 1) ? d->pPixels[x >> 1] & 15 : d->pPixels[x >> 1] >> 4;
+        return 1;
+    }
+    uint16_t line[LOGO_W];
+    for (int x = 0; x < w; x++) {
+        uint8_t p = (x & 1) ? d->pPixels[x >> 1] & 15 : d->pPixels[x >> 1] >> 4;
+        line[x] = (p == 15 && x < j->fillTo) ? j->inside : j->pal[p];
+    }
+    tft.pushImage(j->x, j->y + d->y, w, 1, line);
+    return 1;
+}
+
+bool decode(const uint8_t *data, size_t len, Job &j) {
+    void *mem = heap_caps_malloc(sizeof(PNG), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!mem) mem = malloc(sizeof(PNG));
+    if (!mem) return false;
+    PNG *png = new (mem) PNG();
+    bool ok = png->openRAM(const_cast<uint8_t *>(data), len, onLine) == PNG_SUCCESS;
+    if (ok) {
+        if (!j.dst) tft.drawPixel(0, 0, bruceConfig.bgColor); // Forces back communication with TFT
+        ok = png->decode(&j, 0) == PNG_SUCCESS;
+        png->close();
+    }
+    png->~PNG();
+    heap_caps_free(mem);
+    return ok;
+}
+
+bool sprite(const uint8_t *data, size_t len, int x, int y, uint16_t bg) {
+    Job j = {};
+    j.x = x;
+    j.y = y;
+    makePalette(j, bruceConfig.priColor, bruceConfig.secColor, FISH_ACCENT, bg);
+    return decode(data, len, j);
+}
+
+float shaky(float p, float seed) { return 0.8f * sinf(p * 0.11f + seed) + 0.5f * sinf(p * 0.29f + seed * 2); }
+
+// Hand-drawn line, 5 px wide band around (x, y) with a 2 px stroke in it
+void shakyLine(int x, int y, int len, bool vertical, uint16_t color, uint16_t bg) {
+    uint16_t c = swap16(color), b = swap16(bg);
+    uint16_t buf[LOGO_W];
+    if (len > LOGO_W) len = LOGO_W;
+    if (len < 1) return;
+    float seed = x * 0.7f + y * 0.3f;
+    if (!vertical) {
+        for (int r = 0; r < 5; r++) {
+            for (int i = 0; i < len; i++) {
+                int o = lroundf(1.5f + shaky(i, seed));
+                buf[i] = (r == o || r == o + 1) ? c : b;
+            }
+            tft.pushImage(x, y - 2 + r, len, 1, buf);
+        }
+        return;
+    }
+    for (int i = 0; i < len; i += LOGO_W / 5) {
+        int n = min(LOGO_W / 5, len - i);
+        for (int r = 0; r < n; r++) {
+            int o = lroundf(1.5f + shaky(i + r, seed));
+            for (int k = 0; k < 5; k++) buf[r * 5 + k] = (k == o || k == o + 1) ? c : b;
+        }
+        tft.pushImage(x - 2, y + i, 5, n, buf);
+    }
+}
+
+// Sonar ping, made at boot so it needs no space in flash
+#if defined(HAS_SPEAKER)
+uint8_t *makePing(size_t &bytes) {
+    constexpr int RATE = 22050;
+    constexpr int N = RATE * 145 / 100;
+    bytes = 44 + N * 2;
+    uint8_t *wav = (uint8_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!wav) return nullptr;
+    auto put = [&](int at, uint32_t v, int n) {
+        for (int i = 0; i < n; i++) wav[at + i] = v >> (8 * i);
+    };
+    memcpy(wav, "RIFF", 4);
+    put(4, bytes - 8, 4);
+    memcpy(wav + 8, "WAVEfmt ", 8);
+    put(16, 16, 4);
+    put(20, 1, 2);
+    put(22, 1, 2);
+    put(24, RATE, 4);
+    put(28, RATE * 2, 4);
+    put(32, 2, 2);
+    put(34, 16, 2);
+    memcpy(wav + 36, "data", 4);
+    put(40, N * 2, 4);
+
+    int16_t *s = (int16_t *)(wav + 44);
+    float phase = 0, env = 17000, decay = expf(-5.2f / RATE);
+    for (int i = 0; i < N; i++) {
+        float t = (float)i / RATE;
+        phase += 2 * PI * 640.0f * (1 - 0.035f * min(t / 0.6f, 1.0f)) / RATE;
+        if (phase > 4 * PI) phase -= 4 * PI;
+        float a = sinf(phase) + 0.35f * sinf(phase / 2) + 0.22f * sinf(2 * phase);
+        s[i] = a * env * min(t / 0.006f, 1.0f);
+        env *= decay;
+    }
+    // Echoes: walk backwards so every tap still reads the dry signal
+    const int tap[] = {684, 1257, 2051, 9261, 18522};
+    const float gain[] = {0.28f, 0.24f, 0.2f, 0.34f, 0.13f};
+    for (int i = N - 1; i >= 0; i--) {
+        float v = s[i];
+        for (int k = 0; k < 5; k++)
+            if (i >= tap[k]) v += gain[k] * s[i - tap[k]];
+        if (i > N - RATE / 4) v *= (float)(N - i) / (RATE / 4);
+        s[i] = constrain((int)v, -32000, 32000);
+    }
+    return wav;
+}
+#endif
+
+struct Icon {
+    const char *name;
+    const uint8_t *data;
+    size_t len;
+};
+#define FISH_ICON(label, id) {label, fish_##id##_png, sizeof(fish_##id##_png)}
+const Icon ICONS[] = {
+    FISH_ICON("WiFi", wifi),
+    FISH_ICON("BLE", ble),
+    FISH_ICON("RF", rf),
+    FISH_ICON("NRF24", nrf),
+    FISH_ICON("LoRa", lora),
+    FISH_ICON("FM", fm),
+    FISH_ICON("IR", ir),
+    FISH_ICON("Ethernet", ethernet),
+    FISH_ICON("GPS", gps),
+    FISH_ICON("RFID", rfid),
+    FISH_ICON("Files", files),
+    FISH_ICON("JS Interpreter", interpreter),
+    FISH_ICON("Clock", clock),
+    FISH_ICON("Others", others),
+    FISH_ICON("Wire Tools", wire),
+    FISH_ICON("Config", config),
+    FISH_ICON("Connect", connect),
+};
+
+bool batteryCharging = false;
+int batteryX = 0, batteryY = 0;
+
+bool logoFits() { return tftWidth >= LOGO_W && tftHeight >= LOGO_H; }
+} // namespace
+
+void fishBegin() {
+    // The installer page's theme uses the same art, so the built-in version replaces it.
+    bool installed = bruceConfig.themePath.endsWith("/fish/fish.json");
+    bool firstTheme = bruceConfig.themePath == "/theme.json" && bruceConfig.secColor == 0x7BEF;
+    // Bruce's own default purple on black, so the user never picked colors.
+    bool stock = bruceConfig.themePath == "" && bruceConfig.priColor == 0xA80F && bruceConfig.bgColor == 0;
+    if (!installed && !firstTheme && !stock) return;
+    bruceConfig.themePath = "";
+    bruceConfig.theme.fs = 0;
+    bruceConfig.priColor = DEFAULT_PRICOLOR;
+    bruceConfig.secColor = DEFAULT_SECCOLOR;
+    bruceConfig.bgColor = DEFAULT_BGCOLOR;
+    bruceConfig.saveFile();
+}
+
+void fishBootDim() {
+    tft.fillScreen(bruceConfig.bgColor);
+    if (tft.width() < LOGO_W || tft.height() < LOGO_H) return;
+    Job j = {};
+    uint16_t dim = mix(bruceConfig.bgColor, FISH_ACCENT, 56);
+    makePalette(j, dim, dim, dim, bruceConfig.bgColor);
+    decode(fish_logo_png, sizeof(fish_logo_png), j);
+}
+
+void fishBoot() {
+#if defined(HAS_SPEAKER)
+    size_t pingSize = 0;
+    uint8_t *ping = bruceConfig.soundEnabled ? makePing(pingSize) : nullptr;
+#endif
+    uint8_t *art = nullptr;
+    if (logoFits()) art = (uint8_t *)heap_caps_malloc(LOGO_W * LOGO_H, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    Job raw = {};
+    raw.dst = art;
+    if (art && !decode(fish_logo_png, sizeof(fish_logo_png), raw)) {
+        heap_caps_free(art);
+        art = nullptr;
+    }
+#if defined(HAS_SPEAKER)
+    if (ping) playAudioBuffer(ping, pingSize);
+#endif
+
+    bool skipped = false;
+    if (art) {
+        // lit[] is the finished logo, dark[] is what fishBootDim() left on the screen
+        Job lit = {}, dark = {};
+        uint16_t bg = bruceConfig.bgColor, sec = bruceConfig.secColor, dim = mix(bg, FISH_ACCENT, 56);
+        makePalette(lit, bruceConfig.priColor, sec, FISH_ACCENT, bg);
+        makePalette(dark, dim, dim, dim, bg);
+        uint16_t glow[2][16][46]; // [ink][color][distance above the line]
+        for (int c = 0; c < 16; c++)
+            for (int d = 0; d < 46; d++) {
+                int k = max(0, 256 - d * 256 / 45);
+                uint16_t base = swap16(lit.pal[c]);
+                glow[1][c][d] = swap16(mix(base, mix(0xFFFF, sec, 40), k * 200 >> 8));
+                glow[0][c][d] = swap16(mix(base, sec, (k * k >> 8) * 100 >> 8));
+            }
+        uint16_t under[16][8]; // purple halo just below the line
+        for (int c = 0; c < 16; c++)
+            for (int d = 0; d < 8; d++) under[c][d] = swap16(mix(swap16(dark.pal[c]), sec, 150 * (8 - d) / 8));
+        uint16_t white = swap16(bruceConfig.priColor);
+
+        uint16_t line[LOGO_W];
+        int16_t wave[LOGO_W];
+        int prev = -8;
+        uint32_t start = millis();
+        while (true) {
+            float t = (millis() - start) / 2100.0f;
+            bool last = t >= 1;
+            if (last) t = 1;
+            int at = lroundf(-8 + (LOGO_H + 58) * (0.75f * t + 0.25f * t * sqrtf(t)));
+            float ph = t * 14;
+            for (int x = 0; x < LOGO_W; x++)
+                wave[x] = lroundf(1.6f * sinf(x * 0.045f + ph) + 0.9f * sinf(x * 0.13f + ph * 2));
+            for (int y = max(0, prev - 50); y < min(LOGO_H, at + 12); y++) {
+                const uint8_t *src = art + y * LOGO_W;
+                for (int x = 0; x < LOGO_W; x++) {
+                    int d = at + wave[x] - y, c = src[x];
+                    if (d == 0 || d == 1) line[x] = white;
+                    else if (d > 45) line[x] = lit.pal[c];
+                    else if (d > 0) line[x] = glow[c != 0][c][d];
+                    else if (d > -8) line[x] = under[c][-d];
+                    else line[x] = dark.pal[c];
+                }
+                tft.pushImage(0, y, LOGO_W, 1, line);
+            }
+            prev = at;
+            if (last) break;
+            if (check(AnyKeyPress)) {
+                skipped = true;
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(5)); // lets the sound task run
+        }
+        heap_caps_free(art);
+    }
+    uint32_t hold = millis();
+    while (!skipped && millis() - hold < 1300) {
+        if (check(AnyKeyPress)) skipped = true;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+#if defined(HAS_SPEAKER)
+    if (ping) {
+        if (isAudioPlaying()) stopAudioPlayback();
+        for (int i = 0; i < 100 && isAudioPlaying(); i++) vTaskDelay(pdMS_TO_TICKS(10));
+        if (!isAudioPlaying()) heap_caps_free(ping); // otherwise the sound task still reads it
+    }
+#endif
+    tft.fillScreen(bruceConfig.bgColor);
+}
+
+bool fishDrawIcon(const char *name) {
+    constexpr int W = 200, H = 142;
+    if (tftWidth < W || tftHeight < LOGO_H) return false;
+    for (const Icon &i : ICONS) {
+        if (strcmp(i.name, name) != 0) continue;
+        int x = (tftWidth - W) / 2, y = tftHeight - H - 1;
+        tft.fillRect(0, y, x, H + 1, bruceConfig.bgColor);
+        tft.fillRect(x + W, y, tftWidth - x - W, H + 1, bruceConfig.bgColor);
+        return sprite(i.data, i.len, x, y, bruceConfig.bgColor);
+    }
+    return false;
+}
+
+void fishFrame(int x, int y, int w, int h, uint16_t color, uint16_t bg) {
+    shakyLine(x, y, w, false, color, bg);
+    shakyLine(x, y + h - 1, w, false, color, bg);
+    shakyLine(x, y, h, true, color, bg);
+    shakyLine(x + w - 1, y, h, true, color, bg);
+}
+
+void fishCursor(int x, int y, uint16_t color, uint16_t bg) {
+    Job j = {};
+    j.x = x;
+    j.y = y;
+    makePalette(j, color, color, color, bg);
+    decode(fish_mini_png, sizeof(fish_mini_png), j);
+}
+
+void fishBadge(int x, int y, uint16_t bg) { sprite(fish_cursor_png, sizeof(fish_cursor_png), x, y, bg); }
+
+void fishDrawSubmenu(int index, std::vector<Option> &options, const char *title) {
+    const uint16_t bg = bruceConfig.bgColor, pri = bruceConfig.priColor, sec = bruceConfig.secColor;
+    const int count = options.size();
+    const int top = STATUS_BAR_HEIGHT + LH * FP + 4, bottom = tftHeight - 6;
+    const int mid = top + (bottom - top) / 2, pitch = 34;
+    const int right = tftWidth - 12; // keeps the scroll bar column free
+
+    drawStatusBar();
+    tft.drawPixel(0, 0, bg);
+    tft.setTextSize(FP);
+    tft.setTextColor(FISH_ACCENT, bg);
+    tft.fillRect(0, STATUS_BAR_HEIGHT, right, LH * FP, bg);
+    tft.drawString(title, BORDER_PAD_X, STATUS_BAR_HEIGHT, 1);
+    tft.fillRect(0, top, right, tftHeight - top, bg);
+
+    auto clip = [](const String &s, int chars) { return s.substring(0, max(chars, 1)); };
+    int near = min((mid - top - FM * LH / 2) / pitch, (count - 1) / 2);
+    // With exactly two entries the other one still has to be visible, below the selected one
+    int below = (count == 2) ? 1 : near;
+    tft.setTextSize(FM);
+    for (int k = -near; k <= below; k++) {
+        if (k == 0) continue;
+        const Option &o = options[((index + k) % count + count) % count];
+        tft.setTextColor(o.enabled ? mix(bg, FISH_ACCENT, 170) : TFT_DARKGREY, bg);
+        tft.drawCentreString(
+            clip(o.label, (right - 20) / (FM * LW)), right / 2, mid + k * pitch - FM * LH / 2, 1
+        );
+    }
+
+    const Option &o = options[index];
+    const int fishW = 34, gap = 8;
+    int size = (int)o.label.length() * FG * LW + fishW + gap <= right - 12 ? FG : FM;
+    String text = clip(o.label, (right - 12 - fishW - gap) / (size * LW));
+    int textW = text.length() * size * LW;
+    int x = (right - textW - fishW - gap) / 2;
+    if (x < 4) x = 4;
+    fishBadge(x, mid - 10, bg);
+    x += fishW + gap;
+    tft.setTextSize(size);
+    tft.setTextColor(o.enabled ? pri : TFT_DARKGREY, bg);
+    tft.drawString(text, x, mid - size * LH / 2, 1);
+    shakyLine(x, mid + size * LH / 2 + 4, textW - size, false, sec, bg);
+
+    int thumb = max(14, tftHeight / count);
+    int pos = count > 1 ? (tftHeight - thumb) * index / (count - 1) : 0;
+    tft.fillRect(right, STATUS_BAR_HEIGHT, tftWidth - right, tftHeight - STATUS_BAR_HEIGHT, bg);
+    thumb = thumb * (tftHeight - STATUS_BAR_HEIGHT) / tftHeight;
+    pos = STATUS_BAR_HEIGHT + pos * (tftHeight - STATUS_BAR_HEIGHT) / tftHeight;
+    tft.fillRoundRect(tftWidth - 7, pos + 1, 4, max(8, thumb - 3), 2, sec);
+}
+
+void fishBattery(int bat, bool charging) {
+    constexpr int W = 40, H = 20;
+    const uint16_t bg = bruceConfig.bgColor;
+    bool low = bat < 16 && !charging;
+    batteryCharging = charging;
+    batteryX = tftWidth - W - 6;
+    batteryY = 5;
+
+    Job j = {};
+    j.x = batteryX;
+    j.y = batteryY;
+    uint16_t edge = low ? TFT_RED : bruceConfig.priColor;
+    makePalette(j, edge, edge, edge, bg);
+    j.inside = swap16(low ? TFT_RED : bruceConfig.secColor);
+    j.fillTo = 2 + (W - 4) * constrain(bat, 0, 100) / 100;
+    decode(fish_battery_png, sizeof(fish_battery_png), j);
+
+    // Percentage, then a 12 px column in front of the mouth for the bubbles
+    const int textRight = batteryX - 13, textW = 4 * LW * FP;
+    tft.fillRect(textRight - textW, BORDER_PAD_X, textW, LH * FP, bg);
+    tft.setTextSize(FP);
+    tft.setTextColor(bruceConfig.priColor, bg);
+    tft.drawRightString(String(bat) + "%", textRight, BORDER_PAD_X, 1);
+    if (!charging) tft.fillRect(batteryX - 12, batteryY, 12, H, bg);
+}
+
+void fishTick() {
+    static uint32_t last = 0;
+    static int phase = 0;
+    if (!batteryCharging || millis() - last < 260) return;
+    last = millis();
+    phase = (phase + 1) % 6;
+    tft.fillRect(batteryX - 12, batteryY, 12, 20, bruceConfig.bgColor);
+    for (int b = 0; b < 2; b++) {
+        int p = (phase + b * 3) % 6;
+        tft.drawCircle(batteryX - 5 - (p & 1) - b * 3, batteryY + 16 - p * 3, p > 2 ? 2 : 1, FISH_ACCENT);
+    }
+}
+
+void fishSwim(int x, int y, int lane, int laneW) {
+    static int lastX = -100;
+    if (abs(x - lastX) < 3) return;
+    x = constrain(x, lane, lane + laneW - 34);
+    if (lastX > -100) tft.fillRect(lastX, y, 34, 20, bruceConfig.bgColor);
+    lastX = x;
+    if ((x / 6) & 1) sprite(fish_swim_png, sizeof(fish_swim_png), x, y, bruceConfig.bgColor);
+    else fishBadge(x, y, bruceConfig.bgColor);
+}
+
+void fishLoading(const char *text, int step, int total) {
+    const int lane = 30, laneW = tftWidth - 60, y = tftHeight / 2;
+    if (step <= 0) {
+        tft.fillScreen(bruceConfig.bgColor);
+        tft.setTextSize(FM);
+        tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+        tft.drawCentreString(text, tftWidth / 2, y - 48, 1);
+        shakyLine(lane, y + 16, laneW, false, mix(bruceConfig.bgColor, FISH_ACCENT, 90), bruceConfig.bgColor);
+    }
+    int done = laneW * constrain(step, 0, total) / max(total, 1);
+    if (done > 0) shakyLine(lane, y + 16, done, false, bruceConfig.secColor, bruceConfig.bgColor);
+    fishSwim(lane + done - 17, y - 10, lane, laneW);
+}
+#endif

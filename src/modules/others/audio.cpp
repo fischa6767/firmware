@@ -543,6 +543,31 @@ bool playAudioFile(FS *fs, String filepath, PlaybackMode mode) {
     return startAsyncPlayback(generator, source, audioout, filepath);
 }
 
+bool playAudioBuffer(const uint8_t *wav, size_t size) {
+    if (!bruceConfig.soundEnabled) return false;
+    if (isAudioPlaying()) { stopAudioPlayback(); }
+
+    _setup_codec_speaker(true);
+
+    AudioOutputI2S *audioout = createConfiguredAudioOutput();
+    if (!audioout) {
+        _setup_codec_speaker(false);
+        return false;
+    }
+
+    AudioFileSource *source = new AudioFileSourcePROGMEM(wav, size);
+    AudioGenerator *generator = new AudioGeneratorWAV();
+    if (!generator->begin(source, audioout)) {
+        Serial.println("ERROR: Failed to begin buffer playback");
+        delete generator;
+        delete source;
+        delete audioout;
+        _setup_codec_speaker(false);
+        return false;
+    }
+    return startAsyncPlayback(generator, source, audioout, "buffer");
+}
+
 bool playAudioRTTTLString(String song, PlaybackMode mode) {
     if (!bruceConfig.soundEnabled) return false;
 

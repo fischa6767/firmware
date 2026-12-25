@@ -28,6 +28,7 @@ struct AudioPlaybackInfo {
 
 // Existing functions
 bool playAudioFile(FS *fs, String filepath, PlaybackMode mode = PLAYBACK_BLOCKING);
+bool playAudioBuffer(const uint8_t *wav, size_t size); // async, wav must stay valid until it stops
 bool playAudioRTTTLString(String song, PlaybackMode mode = PLAYBACK_BLOCKING);
 bool tts(String text, PlaybackMode mode = PLAYBACK_BLOCKING);
 bool isAudioFile(const String &filePath);

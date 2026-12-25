@@ -1,4 +1,12 @@
 #include "display.h"
+#include "fish_ui.h"
+#ifdef FISH_UI
+#define FISH_UI_CURSOR "  " // the fish is drawn over these
+#define FISH_UI_HIGHLIGHT(normal) bruceConfig.secColor
+#else
+#define FISH_UI_CURSOR ">"
+#define FISH_UI_HIGHLIGHT(normal) normal
+#endif
 #include "hal/power/gauge.h"
 #include "core/wifi/webInterface.h" // for server
 #include "core/wifi/wg.h"           //for isConnectedWireguard to print wireguard lock
@@ -232,6 +240,16 @@ void displayRedStripe(const String &text, uint16_t fgcolor, uint16_t bgcolor) {
     for (size_t i = 0; i < wrappedLines.size(); i++) {
         tft.drawCentreString(wrappedLines[i], tftWidth / 2, startY + i * lineHeight);
     }
+#ifdef FISH_UI
+    // Add the fish when the text leaves enough room next to it
+    int widest = 0;
+    for (auto &l : wrappedLines) widest = max(widest, (int)l.length() * size * LW);
+    if (boxHeight >= 24 && (tftWidth - widest) / 2 > BORDER_PAD_X + 44) {
+        if (bgcolor == bruceConfig.secColor || bgcolor == bruceConfig.priColor)
+            fishCursor(BORDER_PAD_X + 10, tftHeight / 2 - 7, fgcolor, bgcolor); // one color, stays visible
+        else fishBadge(BORDER_PAD_X + 6, tftHeight / 2 - 10, bgcolor);
+    }
+#endif
 }
 
 void drawButton(
@@ -385,7 +403,11 @@ void displaySuccess(const String &txt, bool waitKeyPress) {
 }
 
 void displayTextLine(const String &txt, bool waitKeyPress) {
+#ifdef FISH_UI
+    displayRedStripe(txt, bruceConfig.bgColor, bruceConfig.secColor);
+#else
     displayRedStripe(txt, getComplementaryColor2(bruceConfig.priColor), bruceConfig.priColor);
+#endif
     Serial.println("MESSAGE: " + txt);
 #ifdef USE_DUMMY_TFT
     return;
@@ -635,6 +657,9 @@ int loopOptions(
                 _clock_bat_timer = millis();
                 drawStatusBar(); // update clock and battery status each 30s
             }
+#ifdef FISH_UI
+            fishTick();
+#endif
         }
 
         if (redraw) {
@@ -923,9 +948,18 @@ void progressHandler(int progress, size_t total, const String &message) {
         tft.drawRect(
             2 * BORDER_PAD_X, barY - 2, tftWidth - 4 * BORDER_PAD_X, barHeight + 4, bruceConfig.priColor
         );
+#ifdef FISH_UI
+        displayRedStripe(message, bruceConfig.bgColor, bruceConfig.secColor);
+#else
         displayRedStripe(message, TFT_WHITE, bruceConfig.priColor);
+#endif
     }
+#ifdef FISH_UI
+    tft.fillRect(2 * BORDER_PAD_X, barY, barWidth, barHeight, bruceConfig.secColor);
+    fishSwim(2 * BORDER_PAD_X + barWidth - 17, barY - 24, 2 * BORDER_PAD_X, tftWidth - 4 * BORDER_PAD_X);
+#else
     tft.fillRect(2 * BORDER_PAD_X, barY, barWidth, barHeight, bruceConfig.priColor);
+#endif
 }
 
 /***************************************************************************************
@@ -1024,7 +1058,11 @@ Opt_Coord drawOptions(
     tft.drawPixel(0, 0, bruceConfig.bgColor);
     if (firstRender) {
         tft.fillRoundRect(boxX, boxTopY, boxW, boxH, 5, bgcolor);
+#ifdef FISH_UI
+        fishFrame(boxX, boxTopY, boxW, boxH, fgcolor, bgcolor);
+#else
         tft.drawRoundRect(boxX, boxTopY, boxW, boxH, 5, fgcolor);
+#endif
     } else if (init != last_init) {
         tft.fillRect(boxX + 2, contentTopY, boxW - 4, totalRows * rowHeightPx, bgcolor);
     }
@@ -1077,7 +1115,8 @@ Opt_Coord drawOptions(
                 tft.fillRoundRect(boxX + 2, cursorY + 2, boxW - 4, FM * LH + 2, 3, bruceConfig.bgColor);
             }
             if (i == index) {
-                uint16_t highlightColor = options[i].hasColor ? options[i].color : bruceConfig.priColor;
+                uint16_t highlightColor =
+                    options[i].hasColor ? options[i].color : FISH_UI_HIGHLIGHT(bruceConfig.priColor);
                 tft.fillRoundRect(boxX + 2, cursorY + 2, boxW - 4, FM * LH + 2, 3, highlightColor);
             }
 
@@ -1088,22 +1127,31 @@ Opt_Coord drawOptions(
 
             String text = "";
             if (i == index) {
-                text += ">";
-                coord.x = boxX + BORDER_OFFSET_FROM_SCREEN_EDGE + FM * LW;
+                text += FISH_UI_CURSOR;
+                coord.x = boxX + BORDER_OFFSET_FROM_SCREEN_EDGE + text.length() * FM * LW;
                 coord.y = tft.getCursorY() + 4;
-                coord.size = (boxW - 10) / (LW * FM) - 1;
-                coord.fgcolor = options[i].hasColor ? options[i].color : fgcolor;
+                coord.size = (boxW - 10) / (LW * FM) - text.length();
+                coord.fgcolor = options[i].hasColor ? options[i].color : FISH_UI_HIGHLIGHT(fgcolor);
                 coord.bgcolor = bgcolor;
-            } else text += " ";
+            } else {
+                for (size_t n = 0; n < strlen(FISH_UI_CURSOR); n++) text += " ";
+            }
             text += String(options[i].label) + "                                                      ";
             tft.setCursor(boxX + BORDER_OFFSET_FROM_SCREEN_EDGE, tft.getCursorY() + 4);
 
             // Draw text with appropriate colors for selection
             if (i == index) {
-                uint16_t highlightColor = options[i].hasColor ? options[i].color : bruceConfig.priColor;
+                uint16_t highlightColor =
+                    options[i].hasColor ? options[i].color : FISH_UI_HIGHLIGHT(bruceConfig.priColor);
                 tft.setTextColor(bgcolor, highlightColor);
             }
             tft.println(text.substring(0, (boxW - 10) / (LW * FM) - 1));
+#ifdef FISH_UI
+            if (i == index) {
+                uint16_t highlightColor = options[i].hasColor ? options[i].color : bruceConfig.secColor;
+                fishCursor(boxX + 3, cursorY + 4, bgcolor, highlightColor);
+            }
+#endif
 
             // Reset text color for next item
             tft.setTextColor(fgcolor, bgcolor);
@@ -1150,6 +1198,10 @@ Opt_Coord drawOptions(
 ** Description:   Função para desenhar e mostrar as opçoes de contexto
 ***************************************************************************************/
 void drawSubmenu(int index, std::vector<Option> &options, const char *title) {
+#if defined(FISH_UI) && !defined(HAS_TOUCH)
+    fishDrawSubmenu(index, options, title);
+    return;
+#endif
     drawStatusBar();
     int menuSize = options.size();
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
@@ -1451,6 +1503,10 @@ void drawBatteryStatus(uint8_t bat) {
     if (bat == 0) return;
 
     bool charging = isCharging();
+#ifdef FISH_UI
+    fishBattery(bat, charging);
+    return;
+#endif
 
     uint16_t color = bruceConfig.priColor;
     uint16_t barcolor = bruceConfig.priColor;

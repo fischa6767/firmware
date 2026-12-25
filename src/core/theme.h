@@ -3,8 +3,15 @@
 #include "sd_functions.h"
 #include <ArduinoJson.h>
 
+#ifdef FISH_UI // white and purple on deep sea blue
+#define DEFAULT_PRICOLOR 0xFFFF
+#define DEFAULT_SECCOLOR 0xB3FF
+#define DEFAULT_BGCOLOR 0x00A8
+#else
 #define DEFAULT_PRICOLOR 0xA80F
 #define DEFAULT_SECCOLOR 0xCB76
+#define DEFAULT_BGCOLOR 0x0000
+#endif
 
 struct themeFiles {
     String wifi = "";
@@ -32,7 +39,11 @@ struct themeInfo {
     // Default storage (speed up loading)
     uint8_t fs = 0;
     // control booleans to not try to read unnecessary files, defined on validateTheme
+#ifdef FISH_UI
+    bool border = false;
+#else
     bool border = true;
+#endif
     bool label = true;
     bool wifi = false;
     bool ble = false;
@@ -66,8 +77,12 @@ public:
 
     // Theme colors in RGB565 format
     uint16_t priColor = DEFAULT_PRICOLOR;
+#ifdef FISH_UI
+    uint16_t secColor = DEFAULT_SECCOLOR;
+#else
     uint16_t secColor = DEFAULT_PRICOLOR - 0x2000;
-    uint16_t bgColor = 0x0000;
+#endif
+    uint16_t bgColor = DEFAULT_BGCOLOR;
 
     // UI Color
     void _setUiColor(uint16_t primary, uint16_t *secondary = nullptr, uint16_t *background = nullptr);

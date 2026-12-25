@@ -2,6 +2,7 @@
 #define __MENU_ITEM_INTERFACE_H__
 
 #include "core/display.h"
+#include "core/fish_ui.h"
 #include <globals.h>
 
 // Pixel span a menu icon covers when drawn at scale 1. Lower it to render the icons
@@ -32,6 +33,13 @@ public:
 
     void draw(float scale = 1) {
         if (rotation != bruceConfigPins.rotation) resetCoordinates();
+#ifdef FISH_UI
+        if (!checkTheme() && fishDrawIcon(_name)) {
+            drawTitle(scale);
+            drawStatusBar();
+            return;
+        }
+#endif
         if (!checkTheme()) {
             tft.fillRect(0, 27, tftWidth, tftHeight - 27, bruceConfig.bgColor);
             drawIcon(scale);

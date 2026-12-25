@@ -1,6 +1,7 @@
 #include "theme.h"
 #include "core/led_control.h"
 #include "display.h"
+#include "fish_ui.h"
 
 struct ThemeEntry {
     const char *key;
@@ -63,7 +64,14 @@ bool BruceTheme::openThemeFile(FS *fs, String filepath, bool overwriteConfigSett
     };
 
     JsonObject _th = jsonDoc.as<JsonObject>();
+#ifdef FISH_UI
+    // Converting the icons takes a while the first time, so show that something is happening
+    int fishStep = 0;
+#endif
     for (auto &entry : entries) {
+#ifdef FISH_UI
+        if (overwriteConfigSettings) fishLoading("Loading theme", fishStep++, sizeof(entries) / sizeof(entries[0]));
+#endif
         if (!_th[entry.key].isNull()) {
             String path = baseThemePath + _th[entry.key].as<String>();
             if (fs->exists(path)) {
